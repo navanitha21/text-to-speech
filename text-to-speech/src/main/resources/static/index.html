@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Text To Speech</title>
+    <style>
+        body {
+            font-family: Arial;
+            text-align: center;
+            background: #e8f0fe;
+            padding: 40px;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 15px;
+            max-width: 500px;
+            margin: auto;
+        }
+        textarea {
+            width: 90%;
+            height: 130px;
+            padding: 10px;
+            font-size: 17px;
+        }
+        select, button {
+            padding: 12px;
+            margin: 10px;
+            font-size: 16px;
+        }
+        button {
+            background: #2563eb;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Text To Speech 🎤</h1>
+
+        <textarea id="text" oninput="updateCount()"
+        placeholder="Enter your text here..."></textarea>
+        <p id="count">Words: 0 | Characters: 0</p>
+
+    <br>
+
+    <select id="language">
+        <option value="en-US">English</option>
+        <option value="ta-IN">Tamil</option>
+    </select>
+    <label for="voice">Voice:</label>
+    <select id="voice">
+    <option value="Kore">Kore</option>
+    <option value="Puck">Puck</option>
+    <option value="Zephyr">Zephyr</option>
+    <option value="Charon">Charon</option>
+    </select>
+
+    <br>
+
+    <button onclick="generateSpeech()">Speak</button>
+    <button onclick="speechSynthesis.cancel()">Stop</button>
+    <button onclick="speechSynthesis.pause()">Pause</button>
+    <button onclick="speechSynthesis.resume()">Resume</button>
+    <button onclick="clearText()">Clear Text</button>
+    <br>
+
+    <label>Seek:</label>
+    <input type="range" id="seek"
+       min="0" max="100" value="0">
+
+    <br>
+
+    <label>Volume:</label>
+    <input type="range" id="volume"
+       min="0" max="1" step="0.1" value="1">
+    <br>
+    <audio id="audioPlayer" controls></audio>
+    <button onclick="downloadAudio()">DownloadAudio</button>
+</div>
+
+<script>
+function clearText() {
+    document.getElementById("text").value = "";
+    document.getElementById("count").innerText = "Words: 0 | Characters: 0";
+    speechSynthesis.cancel();
+}
+async function generateSpeech() {
+    let text = document.getElementById("text").value;
+
+    if (text.trim() === "") {
+        alert("Please enter some text");
+        return;
+    }
+
+    try {
+        let response = await fetch("/api/tts", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                text: text,
+                language: document.getElementById("language").value,
+                voice: document.getElementById("voice").value
+            })
+        });
+
+        if (!response.ok) {
+            throw new Error(await response.text());
+        }
+
+        let audioBlob = await response.blob();
+        let audioUrl = URL.createObjectURL(audioBlob);
+
+        let audio = document.getElementById("audioPlayer");
+        audio.src = audioUrl;
+        audio.load();
+        await audio.play();
+
+    } catch (error) {
+        alert("Speech generation failed: " + error.message);
+    }
+}
+function downloadAudio() {
+    let audio = document.getElementById("audioPlayer");
+
+    if (!audio.src || audio.src === window.location.href) {
+        alert("No generated audio available to download yet!");
+        return;
+    }
+
+    let link = document.createElement("a");
+    link.href = audio.src;
+    link.download = "speech.mp3";
+    link.click();
+}
+function updateCount() {
+    let text = document.getElementById("text").value;
+    let words = text.trim() === "" ? 0 : text.trim().split(/\s+/).length;
+    document.getElementById("count").innerText =
+        "Words: " + words + " | Characters: " + text.length;
+}
+</script>
+
+</body>
+</html>
