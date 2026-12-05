@@ -2,6 +2,7 @@ package com.example.texttospeech;
 
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Value;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -18,67 +19,142 @@ public class GeminiTtsService {
     private String apiKey;
 
     private final ObjectMapper mapper = new ObjectMapper();
+    private final HttpClient httpClient = HttpClient.newHttpClient();
 
-    public byte[] generateSpeech(String text, String language, String voice) throws Exception {
+    public byte[] generateSpeech(
+            String text,
+            String language,
+            String voice
+    ) throws Exception {
+
+        String selectedVoice =
+                (voice == null || voice.isBlank())
+                ? "Kore"
+                : voice.trim();
+
+        String languageCode =
+                (language != null &&
+                 language.toLowerCase().contains("tamil"))
+                ? "ta-IN"
+                : "en-IN";
 
         var body = mapper.createObjectNode();
-        body.put("model", "gemini-3.8-flash-tts");
 
-        var input = body.putArray("input");
-        var userInput = input.addObject();
-        userInput.put("type", "user_input");
+        var contents = body.putArray("contents");
+        var userContent = contents.addObject();
 
-        var content = userInput.putArray("content");
-        var textPart = content.addObject();
-        textPart.put("type", "text");
-        textPart.put("text", text);
+        userContent.put("role", "user");
 
-        body.putObject("response_format").put("type", "audio");
-        String selectedVoice = (voice == null || voice.isBlank())
-        ? "Kore"
-        : voice.trim();
+        var parts = userContent.putArray("parts");
+        parts.addObject().put("text", text);
 
-        var speechConfig = body.putObject("generation_config")
-        .putArray("speech_config")
-        .addObject();
-        speechConfig.put("voice",  selectedVoice);
+        var generationConfig =
+                body.putObject("generationConfig");
+
+        generationConfig.putArray("responseModalities")
+                .add("AUDIO");
+
+        var speechConfig =
+                generationConfig.putObject("speechConfig");
+
+        speechConfig.put("languageCode", languageCode);
+
+        var voiceConfig =
+                speechConfig.putObject("voiceConfig");
+
+        var prebuiltVoiceConfig =
+                voiceConfig.putObject("prebuiltVoiceConfig");
+
+        prebuiltVoiceConfig.put("voiceName", selectedVoice);
+
+        String url =
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            + "gemini-2.5-flash-preview-tts:generateContent";
 
         HttpRequest request = HttpRequest.newBuilder()
-            .uri(URI.create(
-                "https://generativelanguage.googleapis.com/v1beta/interactions"
-            ))
-            .header("x-goog-api-key", apiKey)
-            .header("Content-Type", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString(
-                mapper.writeValueAsString(body)
-            ))
-            .build();
+                .uri(URI.create(url))
+                .header("x-goog-api-key", apiKey.trim())
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(
+                        mapper.writeValueAsString(body)))
+                .build();
 
         HttpResponse<String> response =
-            HttpClient.newHttpClient().send(
-                request, HttpResponse.BodyHandlers.ofString()
-            );
+                httpClient.send(
+                        request,
+                        HttpResponse.BodyHandlers.ofString());
 
         if (response.statusCode() != 200) {
-            throw new RuntimeException("Gemini error: " + response.body());
+            throw new RuntimeException(
+                    "Gemini error: " + response.body());
         }
 
         JsonNode result = mapper.readTree(response.body());
 
-        for (JsonNode step : result.path("steps")) {
-            if ("model_output".equals(step.path("type").asText())) {
-                for (JsonNode part : step.path("content")) {
-                    if ("audio".equals(part.path("type").asText())) {
-                        String data = part.path("data").asText();
+        JsonNode audioData = result
+                .path("candidates")
+                .path(0)
+                .path("content")
+                .path("parts")
+                .path(0)
+                .path("inlineData")
+                .path("data");
 
-                        if (!data.isEmpty()) {
-                            return Base64.getDecoder().decode(data);
-                        }
-                    }
-                }
-            }
+        if (audioData.isMissingNode() ||
+            audioData.asText().isEmpty()) {
+            throw new RuntimeException(
+                    "Audio data not found in Gemini response");
         }
 
-        throw new RuntimeException("Audio data not found");
+        byte[] pcm = Base64.getDecoder()
+                .decode(audioData.asText());
+
+        return convertToWav(pcm);
+    }
+
+    private byte[] convertToWav(byte[] pcm) throws Exception {
+
+        int sampleRate = 24000;
+        int channels = 1;
+        int bitsPerSample = 16;
+
+        int byteRate = sampleRate * channels * bitsPerSample / 8;
+        int totalDataLength = pcm.length + 36;
+
+        java.io.ByteArrayOutputStream output =
+                new java.io.ByteArrayOutputStream();
+
+        java.io.DataOutputStream out =
+                new java.io.DataOutputStream(output);
+
+        out.writeBytes("RIFF");
+        writeLittleEndian(out, totalDataLength, 4);
+        out.writeBytes("WAVE");
+        out.writeBytes("fmt ");
+        writeLittleEndian(out, 16, 4);
+        writeLittleEndian(out, 1, 2);
+        writeLittleEndian(out, channels, 2);
+        writeLittleEndian(out, sampleRate, 4);
+        writeLittleEndian(out, byteRate, 4);
+        writeLittleEndian(out, channels * bitsPerSample / 8, 2);
+        writeLittleEndian(out, bitsPerSample, 2);
+        out.writeBytes("data");
+        writeLittleEndian(out, pcm.length, 4);
+        out.write(pcm);
+        out.flush();
+
+        return output.toByteArray();
+    }
+
+    private void writeLittleEndian(
+            java.io.DataOutputStream out,
+            int value,
+            int bytes
+    ) throws Exception {
+
+        for (int i = 0; i < bytes; i++) {
+            out.writeByte(value & 0xff);
+            value >>= 8;
+        }
     }
 }
